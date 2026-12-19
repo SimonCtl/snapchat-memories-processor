@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -162,7 +163,7 @@ def lire_json(chemin_json):
             if mid_list:
                 mid = mid_list[0].lower()
 
-        if not mid or not date_str:
+        if not date_str:
             continue
 
         memories.append({
@@ -170,10 +171,57 @@ def lire_json(chemin_json):
             "lat": lat,
             "lon": lon,
             "mid": mid,
+            "type": e.get("Media Type"),
         })
 
-    print(f"  {len(memories)} entrées valides avec MID")
+    print(f"  {sum(bool(m['mid']) for m in memories)} entrées valides avec MID")
     return memories
+
+
+def date_utc_zip(extra):
+    """Lit le champ Extended Timestamp (UT), précis à la seconde contrairement à date_time."""
+    while len(extra) >= 4:
+        taille = int.from_bytes(extra[2:4], "little")
+        champ = extra[4:4 + taille]
+        if extra[:2] == b"UT" and len(champ) >= 5 and champ[0] & 1:
+            secondes = int.from_bytes(champ[1:5], "little")
+            return datetime.fromtimestamp(secondes, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        extra = extra[4 + taille:]
+    return None
+
+
+def completer_mids(memories, dossier_exports):
+    """Associe les entrées sans lien uniquement si la correspondance est unique des deux côtés."""
+    sans_mid = [m for m in memories if not m["mid"]]
+    if not sans_mid:
+        return
+
+    frequences = Counter((m["date"], m["type"]) for m in memories)
+    reserves = {m["mid"] for m in memories if m["mid"]}
+    candidats = defaultdict(set)
+    for archive in dossier_exports.glob("*.zip"):
+        with zipfile.ZipFile(archive) as z:
+            for info in z.infolist():
+                match = re.fullmatch(
+                    r"memories/\d{4}-\d{2}-\d{2}_([a-fA-F0-9-]+)-main\.(jpg|mp4)", info.filename
+                )
+                if match:
+                    date = date_utc_zip(info.extra)
+                    type_media = "Image" if match[2] == "jpg" else "Video"
+                    if date:
+                        candidats[date, type_media].add(match[1].lower())
+
+    associes = 0
+    for mem in sans_mid:
+        cle = (mem["date"], mem["type"])
+        mids = candidats.get(cle)
+        if frequences[cle] == 1 and mids and len(mids) == 1:
+            mid = next(iter(mids))
+            if mid not in reserves:
+                mem["mid"] = mid
+                reserves.add(mid)
+                associes += 1
+    print(f"  {associes}/{len(sans_mid)} entrées sans MID associées par date UTC et type")
 
 
 # ==========================================================================
@@ -448,7 +496,7 @@ def traiter_memories(memories, index_fichiers, dossier_temp, dossier_sortie, ffm
     print(f"  Erreurs : {len(liste_erreurs)}")
 
     if liste_ignores:
-        print(f"\n  Fichiers ignorés (MID absent des fichiers extraits) :")
+        print(f"\n  Entrées ignorées (fichier absent ou correspondance non unique) :")
         for mid, date in liste_ignores:
             print(f"    - {date}  (mid: {mid})")
 
@@ -491,6 +539,7 @@ def main():
     # Étape 2 — Lecture du JSON
     print("\n[2/4] Lecture du JSON...")
     memories = lire_json(chemin_json)
+    completer_mids(memories, DOSSIER_EXPORTS)
 
     # Étape 3 — Indexation des fichiers
     print("\n[3/4] Indexation des fichiers...")

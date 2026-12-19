@@ -98,7 +98,7 @@ sortie/
 - Les métadonnées (date, GPS) sont ajoutées via **ffmpeg** en copie de flux (sans ré-encodage quand il n'y a pas d'overlay)
 
 ### Correspondance fichiers ↔ JSON
-Les fichiers dans l'export sont nommés `AAAA-MM-JJ_UUID-main.ext`. Le JSON contient une URL avec un paramètre `mid` qui correspond à cet UUID. C'est cette correspondance qui permet d'associer les métadonnées aux bons fichiers.
+Les fichiers dans l'export sont nommés `AAAA-MM-JJ_UUID-main.ext`. Le programme utilise en priorité le paramètre `mid` de l'URL du JSON, qui correspond à cet UUID. Si les liens sont vides, il compare le type de média et la date UTC exacte du JSON à l'horodatage étendu du ZIP. Les correspondances absentes ou ambiguës sont ignorées.
 
 ## Licence
 
